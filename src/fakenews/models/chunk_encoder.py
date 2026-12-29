@@ -69,7 +69,9 @@ class ChunkAggregator(nn.Module):
         """Return pooled embedding (B, H) and normalized chunk weights (B, C) in float32."""
         if chunk_embeds.ndim != 3 or valid_mask.ndim != 2:
             raise ValueError("Expected chunk_embeds (B, C, H) and valid_mask (B, C)")
-        if not bool(valid_mask.any(dim=1).all().item()):
+        if not bool(getattr(torch.jit, "is_tracing", lambda: False)()) and not bool(
+            valid_mask.any(dim=1).all().item()
+        ):
             raise ValueError("Each item in batch must have at least one valid chunk")
 
         embeds_f32 = chunk_embeds.float()
