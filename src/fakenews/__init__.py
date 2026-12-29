@@ -1,1 +1,1 @@
-"""Robust fake news detection against LLM-empowered style attacks."""
+"""Robust Fake News Detection against LLM-Empowered Style Attacks."""

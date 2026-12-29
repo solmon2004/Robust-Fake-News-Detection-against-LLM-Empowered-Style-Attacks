@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "robust-fake-news-detection"
 version = "0.1.0"
-description = "Robust fake news detection against LLM-empowered style attacks."
+description = "Robust Fake News Detection against LLM-Empowered Style Attacks"
 requires-python = ">=3.11"
 dependencies = [
     "numpy>=1.26",

@@ -15,6 +15,7 @@ build/
 htmlcov/
 
 # Local secrets & runtime artifacts
+.agents/
 .env
 *.pkl
 *.pt
