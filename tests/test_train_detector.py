@@ -260,3 +260,34 @@ def test_train_one_run_skips_unused_views_and_logs_epoch(
     assert enc.calls == 4
     out = capsys.readouterr().out
     assert "epoch=1/1" in out
+
+
+def test_encode_pooled_skips_invalid_padded_chunks() -> None:
+    seen_batch_sizes: list[int] = []
+
+    class _ChunkCountingEncoder(TinyEncoder):
+        def forward(self, input_ids: torch.Tensor, attention_mask: torch.Tensor) -> torch.Tensor:
+            seen_batch_sizes.append(int(input_ids.shape[0]))
+            return super().forward(input_ids, attention_mask)
+
+    torch.manual_seed(0)
+    enc = _ChunkCountingEncoder(vocab_size=256, hidden_size=16)
+    model = RobustChunkDetector(enc, hidden_size=16, pooling="gated")
+
+    chunks = torch.randint(2, 255, (2, 3, 12))
+    token_mask = torch.ones((2, 3, 12), dtype=torch.long)
+    token_mask[0, 1:, :] = 0
+    token_mask[1, 2:, :] = 0
+    valid_mask = torch.tensor([[True, False, False], [True, True, False]])
+
+    pooled, weights = model.encode_pooled(chunks, token_mask, valid_mask)
+    assert seen_batch_sizes == [3]
+
+    # Must match encoding all 6 chunks followed by masked aggregation.
+    full_emb = TinyEncoder.forward(enc, chunks.reshape(6, 12), token_mask.reshape(6, 12))
+    ref_pooled, ref_weights = model.aggregator(full_emb.reshape(2, 3, 16), valid_mask)
+    assert torch.allclose(pooled, ref_pooled, atol=1e-6)
+    assert torch.allclose(weights, ref_weights, atol=1e-6)
+
+    pooled.sum().backward()
+    assert enc.embed.weight.grad is not None

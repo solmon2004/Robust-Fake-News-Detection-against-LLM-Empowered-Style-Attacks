@@ -85,7 +85,15 @@ class RobustChunkDetector(nn.Module):
         bsz, n_chunks, seq_len = chunks.shape
         flat_ids = chunks.reshape(bsz * n_chunks, seq_len)
         flat_mask = token_mask.reshape(bsz * n_chunks, seq_len)
-        flat_emb = self.encoder(flat_ids, flat_mask)
+        flat_valid = valid_mask.reshape(bsz * n_chunks)
+        if bool(flat_valid.all().item()):
+            flat_emb = self.encoder(flat_ids, flat_mask)
+        elif bool(flat_valid.any().item()):
+            active_emb = self.encoder(flat_ids[flat_valid], flat_mask[flat_valid])
+            flat_emb = active_emb.new_zeros((bsz * n_chunks, active_emb.shape[-1]))
+            flat_emb[flat_valid] = active_emb
+        else:
+            flat_emb = self.encoder(flat_ids, flat_mask)
         chunk_emb = flat_emb.reshape(bsz, n_chunks, -1)
         pooled, weights = self.aggregator(chunk_emb, valid_mask)
         return pooled, weights
