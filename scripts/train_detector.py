@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import time
 from pathlib import Path
 from typing import Any
 
@@ -117,6 +118,7 @@ class ArticlePairDataset(Dataset[dict[str, Any]]):
         max_chunks: int = 3,
         pad_id: int = 1,
         a5_pad_ratio: float = 0.0,
+        load_views: bool = True,
         seed: int = 42,
     ) -> None:
         self.rows = rows
@@ -125,6 +127,7 @@ class ArticlePairDataset(Dataset[dict[str, Any]]):
         self.stride = stride
         self.max_chunks = max_chunks
         self.pad_id = pad_id
+        self.load_views = load_views
 
         # Apply A5 neutral padding 50/50 balanced across Real (0) and Fake (1) rows.
         rng = np.random.default_rng(seed)
@@ -137,11 +140,29 @@ class ArticlePairDataset(Dataset[dict[str, Any]]):
                     chosen = rng.choice(idxs, size=min(n_pad, len(idxs)), replace=False)
                     self.pad_indices.update(int(c) for c in chosen)
 
+        # Pre-tokenize once so later epochs do not repeat Python tokenization on CPU.
+        self._orig_ids: list[list[int]] = []
+        self._main_ids: list[list[int] | None] = []
+        self._tab_ids: list[list[int] | None] = []
+        for idx, row in enumerate(rows):
+            text = str(row["text"])
+            if idx in self.pad_indices:
+                text = apply_dilution_attack(text, min_filler_words=260)
+            self._orig_ids.append(list(tokenize_fn(text)))
+            if load_views:
+                main_txt = str(row.get("mainstream_rewrite", "") or "")
+                tab_txt = str(row.get("tabloid_rewrite", "") or "")
+                if main_txt and tab_txt:
+                    self._main_ids.append(list(tokenize_fn(main_txt)))
+                    self._tab_ids.append(list(tokenize_fn(tab_txt)))
+                else:
+                    self._main_ids.append(None)
+                    self._tab_ids.append(None)
+
     def __len__(self) -> int:
         return len(self.rows)
 
-    def _chunk(self, text: str) -> tuple[Tensor, Tensor, Tensor]:
-        ids = list(self.tokenize_fn(text))
+    def _chunk_ids(self, ids: list[int]) -> tuple[Tensor, Tensor, Tensor]:
         return split_into_overlapping_chunks(
             ids,
             chunk_size=self.chunk_size,
@@ -152,10 +173,7 @@ class ArticlePairDataset(Dataset[dict[str, Any]]):
 
     def __getitem__(self, idx: int) -> dict[str, Any]:
         row = self.rows[idx]
-        text = str(row["text"])
-        if idx in self.pad_indices:
-            text = apply_dilution_attack(text, min_filler_words=260)
-        oc, om, ov = self._chunk(text)
+        oc, om, ov = self._chunk_ids(self._orig_ids[idx])
         item: dict[str, Any] = {
             "orig_chunks": oc,
             "orig_mask": om,
@@ -164,13 +182,14 @@ class ArticlePairDataset(Dataset[dict[str, Any]]):
             "attr_target": torch.tensor(row.get("orig_fg", [0, 0, 0, 0]), dtype=torch.float32),
             "source": str(row.get("source") or "default"),
         }
-        main_txt = str(row.get("mainstream_rewrite", "") or "")
-        tab_txt = str(row.get("tabloid_rewrite", "") or "")
-        if main_txt and tab_txt:
-            mc, mm, mv = self._chunk(main_txt)
-            tc, tm, tv = self._chunk(tab_txt)
-            item["main_chunks"], item["main_mask"], item["main_valid"] = mc, mm, mv
-            item["tab_chunks"], item["tab_mask"], item["tab_valid"] = tc, tm, tv
+        if self.load_views:
+            m_ids = self._main_ids[idx]
+            t_ids = self._tab_ids[idx]
+            if m_ids is not None and t_ids is not None:
+                mc, mm, mv = self._chunk_ids(m_ids)
+                tc, tm, tv = self._chunk_ids(t_ids)
+                item["main_chunks"], item["main_mask"], item["main_valid"] = mc, mm, mv
+                item["tab_chunks"], item["tab_mask"], item["tab_valid"] = tc, tm, tv
         return item
 
 
@@ -217,6 +236,25 @@ def evaluate_epoch(
         "clean_fpr": overall["clean_fpr"],
         "per_dataset": per_dataset,
     }
+
+
+def _amp_step_and_schedule(
+    scaler: Any,
+    optimizer: Any,
+    scheduler: Any,
+    loss: Any,
+    *,
+    amp_enabled: bool,
+) -> bool:
+    """Backprop via GradScaler and advance LR scheduler only when optimizer actually stepped."""
+    prev_scale = float(scaler.get_scale()) if amp_enabled else 1.0
+    scaler.scale(loss).backward()
+    scaler.step(optimizer)
+    scaler.update()
+    if not amp_enabled or float(scaler.get_scale()) >= prev_scale:
+        scheduler.step()
+        return True
+    return False
 
 
 def _cosine_warmup_factor(step: int, total_steps: int, warmup_steps: int) -> float:
@@ -286,6 +324,7 @@ def train_one_run(
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     amp_enabled = bool(use_amp and device.type == "cuda")
 
+    needs_views = worst_weight > 0.0 or jsd_weight > 0.0 or style_weight > 0.0
     train_ds = ArticlePairDataset(
         train_rows,
         tokenize_fn,
@@ -294,9 +333,10 @@ def train_one_run(
         max_chunks=max_chunks,
         pad_id=pad_id,
         a5_pad_ratio=a5_pad_ratio,
+        load_views=needs_views,
         seed=seed,
     )
-    # Clean validation split is never A5-padded.
+    # Clean validation split is never A5-padded and only uses original views.
     val_ds = ArticlePairDataset(
         val_rows,
         tokenize_fn,
@@ -305,6 +345,7 @@ def train_one_run(
         max_chunks=max_chunks,
         pad_id=pad_id,
         a5_pad_ratio=0.0,
+        load_views=False,
     )
     train_loader: DataLoader[dict[str, Any]] = DataLoader(
         train_ds, batch_size=batch_size, shuffle=True
@@ -357,9 +398,12 @@ def train_one_run(
     history: list[dict[str, Any]] = []
 
     for epoch in range(start_epoch, epochs):
+        t0 = time.perf_counter()
         model.train()
         running_loss = 0.0
-        for batch in train_loader:
+        n_batches = max(1, len(train_loader))
+        log_every = max(1, n_batches // 4)
+        for step_idx, batch in enumerate(train_loader):
             progress = min(1.0, global_step / total_steps)
             model.grl.lambda_ = grl_lambda_schedule(progress) if style_weight > 0.0 else 0.0
             optimizer.zero_grad(set_to_none=True)
@@ -375,7 +419,7 @@ def train_one_run(
                 view_logits: Tensor | None = None
                 style_logits: Tensor | None = None
                 style_targets: Tensor | None = None
-                if "main_chunks" in batch and "tab_chunks" in batch:
+                if needs_views and "main_chunks" in batch and "tab_chunks" in batch:
                     m_logits, _, m_style, _ = model(
                         batch["main_chunks"].to(device),
                         batch["main_mask"].to(device),
@@ -414,20 +458,34 @@ def train_one_run(
                     style_weight=style_weight,
                 )
 
-            scaler.scale(loss).backward()  # type: ignore[no-untyped-call]
-            scaler.step(optimizer)
-            scaler.update()
-            scheduler.step()
-            running_loss += float(loss.detach().cpu().item())
+            _amp_step_and_schedule(scaler, optimizer, scheduler, loss, amp_enabled=amp_enabled)
+            loss_val = float(loss.detach().cpu().item())
+            running_loss += loss_val
             global_step += 1
+            if (step_idx + 1) % log_every == 0 and (step_idx + 1) < len(train_loader):
+                elapsed = time.perf_counter() - t0
+                avg_loss = running_loss / (step_idx + 1)
+                print(
+                    f"  epoch={epoch + 1}/{epochs} step={step_idx + 1}/{len(train_loader)} "
+                    f"loss={avg_loss:.4f} elapsed={elapsed:.1f}s",
+                    flush=True,
+                )
 
         val_metrics = evaluate_epoch(model, val_loader, device)
+        elapsed = time.perf_counter() - t0
         row_metrics: dict[str, Any] = {
             "epoch": epoch,
-            "train_loss": running_loss / max(1, len(train_loader)),
+            "train_loss": running_loss / n_batches,
+            "elapsed_s": round(elapsed, 1),
             **val_metrics,
         }
         history.append(row_metrics)
+        print(
+            f"epoch={epoch + 1}/{epochs} train_loss={row_metrics['train_loss']:.4f} "
+            f"val_f1={float(val_metrics['macro_f1']):.4f} "
+            f"clean_fpr={float(val_metrics['clean_fpr']):.4f} elapsed={elapsed:.1f}s",
+            flush=True,
+        )
         if float(val_metrics["macro_f1"]) >= best_val_f1:
             best_val_f1 = float(val_metrics["macro_f1"])
             best_val_fpr = float(val_metrics["clean_fpr"])
