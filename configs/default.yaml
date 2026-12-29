@@ -1,0 +1,34 @@
+seed: 42
+seeds: [42, 101, 2026]
+
+datasets:
+  upstream_repo: "https://github.com/jiayingwu19/SheepDog"
+  upstream_commit: "main"
+  raw_dir: "data/raw"
+  processed_dir: "data/processed"
+  names: ["politifact", "gossipcop", "lun"]
+  deployed_domain: ["lun", "politifact"]
+  ood_dataset: "chengxuphd/liar2"
+  min_words: 15
+  val_ratio: 0.15
+
+labels:
+  real: 0
+  fake: 1
+
+model:
+  backbone: "roberta-base"
+  chunk_size: 384
+  chunk_stride: 256
+  max_chunks_serve: 3
+  lr: 2.0e-5
+  weight_decay: 0.01
+  epochs: 5
+  label_smoothing: 0.05
+  conformal_alphas: [0.05, 0.10, 0.15, 0.20]
+
+serving:
+  max_attribution_spans: 12
+  attribution_micro_batch: 4
+  ort_intra_threads: 2
+  ort_inter_threads: 1

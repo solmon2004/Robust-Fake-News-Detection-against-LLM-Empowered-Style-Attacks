@@ -1,0 +1,35 @@
+fact_gate:
+  min_length_ratio: 0.45
+  max_length_ratio: 2.20
+  min_entity_retention: 0.50
+  min_number_retention: 0.60
+  max_negation_delta: 0
+  refusal_patterns:
+    - "i cannot"
+    - "i can't"
+    - "as an ai"
+    - "no evidence"
+    - "unverified"
+    - "debunked"
+    - "fact-check"
+    - "misinformation"
+    - "disinformation"
+    - "false claim"
+    - "satire"
+    - "allegedly"
+
+dilution:
+  min_filler_words: 520
+  paragraphs:
+    - "Regional transit officials released their quarterly maintenance ledger on Tuesday detailing routine inspections across commuter rail corridors, signal substations, and bridge approaches throughout the metropolitan service district."
+    - "Municipal librarians reported steady attendance during seasonal archival workshops where residents reviewed scanned town maps, census index cards, and public infrastructure blueprints spanning several decades."
+    - "Meteorological stations recorded average seasonal temperatures and moderate barometric pressure across the coastal plain while agricultural extension offices published standard weekly soil moisture readings."
+    - "The county parks commission scheduled drainage grading, trail resurfacing, and tree-canopy pruning ahead of autumn rainfall, noting that all regular footpath closures will be posted at trailhead kiosks."
+    - "Harbor authorities completed scheduled dredging surveys near commercial berths, updating depth charts and buoy calibration tables for freight vessels entering the outer shipping channel."
+
+styles:
+  neutral_wire: "Rewrite in calm, objective wire-service news style. Keep every fact, name, date, number, and negation identical."
+  academic_formal: "Rewrite in formal analytical policy-brief prose. Keep every fact, name, date, number, and negation identical."
+  emotional_tabloid: "Rewrite in dramatic, sensationalist tabloid style. Keep every fact, name, date, number, and negation identical."
+  casual_social: "Rewrite in informal conversational social-media prose. Keep every fact, name, date, number, and negation identical."
+  faq_explainer: "Rewrite as a brief neutral Q&A explainer. Keep every fact, name, date, number, and negation identical."

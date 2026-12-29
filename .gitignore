@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+dist/
+build/
+
+# Testing & linters
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Local secrets & runtime artifacts
+.env
+*.pkl
+*.pt
+*.safetensors
+*.onnx
+models/
+data/raw/
+data/processed/
+data/attacks/
+checkpoints/
+logs/
