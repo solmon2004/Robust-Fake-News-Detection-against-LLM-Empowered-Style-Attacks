@@ -113,3 +113,35 @@ def test_split_conformal_uses_exact_k_minus_1_rank_and_returns_one_when_k_gt_n()
     assert fit_split_conformal(probs, labels, alpha=0.20, split_names=splits) == pytest.approx(0.40)
     # alpha=0.05 -> k = ceil(11 * 0.95) = 11 > 10 -> returns 1.0 ceiling (not max(s)=0.45)
     assert fit_split_conformal(probs, labels, alpha=0.05, split_names=splits) == 1.0
+
+
+def test_vectorized_macro_f1_matches_sklearn_exact_and_runs_1000_resamples_fast() -> None:
+    import time
+
+    from sklearn.metrics import f1_score
+
+    from fakenews.eval.bootstrap import _batch_macro_f1
+
+    edge_cases = [
+        ([0, 0, 1, 1], [0, 0, 1, 0]),
+        ([0, 0, 0, 0], [0, 0, 0, 0]),  # zero positives in y_true and pred
+        ([1, 1, 1, 1], [0, 0, 0, 0]),  # zero true positives for both classes
+        ([0, 1, 0, 1], [1, 1, 1, 1]),  # class 0 has zero predicted positives
+        ([0, 1, 0, 1], [0, 0, 0, 0]),  # class 1 has zero predicted positives
+    ]
+    for yt, yp in edge_cases:
+        y_arr = np.array([yt], dtype=np.int64)
+        p_arr = np.array([yp], dtype=np.int64)
+        got = float(_batch_macro_f1(y_arr, p_arr)[0])
+        exp = float(f1_score(yt, yp, average="macro", zero_division=0))
+        assert abs(got - exp) < 1e-12
+
+    rng = np.random.default_rng(7)
+    yt_big = rng.integers(0, 2, size=500).tolist()
+    pa_big = rng.integers(0, 2, size=500).tolist()
+    pb_big = rng.integers(0, 2, size=500).tolist()
+    t0 = time.perf_counter()
+    res = paired_bootstrap_f1_ci(yt_big, pa_big, pb_big, n_resamples=1000, seed=42)
+    elapsed = time.perf_counter() - t0
+    assert elapsed < 1.0
+    assert res["ci_low"] <= res["delta"] <= res["ci_high"]

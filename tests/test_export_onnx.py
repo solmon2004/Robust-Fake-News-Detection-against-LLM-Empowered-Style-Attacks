@@ -56,6 +56,7 @@ def test_export_onnx_strips_training_heads_and_passes_parity_and_int8(tmp_path: 
     assert saved["parity_max_abs_diff"] < 1e-4
     assert 0.0 <= saved["int8_class_agreement"] <= 1.0
     assert saved["int8_max_prob_drift"] < 0.25
-    assert saved["rss_mb_peak"] > 0.0
+    assert saved["subprocess_rss_peak_mb"] > 0.0
+    assert saved["subprocess_rss_peak_mb"] < 300.0
     assert saved["temperature"] is None
     assert saved["conformal_q_hat"] is None

@@ -1,18 +1,17 @@
-"""Export inference-only ONNX FP32 + INT8 models with parity, drift, latency, and RSS checks."""
+"""Export inference-only ONNX FP32 + INT8 models with parity, pre-processing, and clean RSS."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import sys
-import time
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import onnx
 import onnxruntime as ort
-import psutil
 import torch
 from onnxruntime.quantization import QuantType, quantize_dynamic
 from torch import Tensor, nn
@@ -24,6 +23,52 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 from train_detector import HFEncoder, RobustChunkDetector  # noqa: E402
+
+_SUBPROCESS_BENCH = r"""
+import importlib.util, json, sys, time
+import numpy as np
+import onnxruntime as ort
+import psutil
+
+# Optional import matches real serving container dependencies without torch/transformers/onnx.
+has_tokenizers = importlib.util.find_spec("tokenizers") is not None
+if has_tokenizers:
+    import tokenizers  # noqa: F401
+
+model_path, n_chunks, seq_len, vocab_size, runs, intra = sys.argv[1:]
+n_chunks, seq_len, vocab_size, runs, intra = map(int, (n_chunks, seq_len, vocab_size, runs, intra))
+
+opts = ort.SessionOptions()
+opts.intra_op_num_threads = intra
+opts.inter_op_num_threads = 1
+sess = ort.InferenceSession(model_path, sess_options=opts, providers=["CPUExecutionProvider"])
+proc = psutil.Process()
+rss_after_load = proc.memory_info().rss / (1024.0 * 1024.0)
+
+rng = np.random.default_rng(42)
+chunks = rng.integers(2, max(3, vocab_size - 1), size=(1, n_chunks, seq_len), dtype=np.int64)
+token_mask = np.ones((1, n_chunks, seq_len), dtype=np.int64)
+valid_mask = np.ones((1, n_chunks), dtype=bool)
+feed = {"chunks": chunks, "token_mask": token_mask, "valid_mask": valid_mask}
+
+latencies = []
+rss_peak = rss_after_load
+for _ in range(max(1, runs)):
+    t0 = time.perf_counter()
+    sess.run(None, feed)
+    latencies.append((time.perf_counter() - t0) * 1000.0)
+    rss_peak = max(rss_peak, proc.memory_info().rss / (1024.0 * 1024.0))
+
+print(json.dumps({
+    "has_tokenizers": has_tokenizers,
+    "torch_loaded": "torch" in sys.modules,
+    "shape": [1, n_chunks, seq_len],
+    "subprocess_rss_after_load_mb": round(rss_after_load, 1),
+    "subprocess_rss_peak_mb": round(rss_peak, 1),
+    "cpu_latency_p50_ms": round(float(np.percentile(latencies, 50)), 2),
+    "cpu_latency_p95_ms": round(float(np.percentile(latencies, 95)), 2),
+}))
+"""
 
 
 class InferenceChunkDetector(nn.Module):
@@ -48,11 +93,7 @@ class InferenceChunkDetector(nn.Module):
         return logits, weights
 
 
-def _rss_mb() -> float:
-    return float(psutil.Process().memory_info().rss) / (1024.0 * 1024.0)
-
-
-def _ort_session(onnx_path: Path, intra_threads: int = 2) -> ort.InferenceSession:
+def _ort_session(onnx_path: Path, intra_threads: int = 1) -> ort.InferenceSession:
     opts = ort.SessionOptions()
     opts.intra_op_num_threads = intra_threads
     opts.inter_op_num_threads = 1
@@ -78,6 +119,38 @@ def _run_ort(
     return np.asarray(outs[0], dtype=np.float64), np.asarray(outs[1], dtype=np.float64)
 
 
+def measure_serving_rss_subprocess(
+    model_path: Path,
+    *,
+    num_chunks: int = 6,
+    seq_len: int = 256,
+    vocab_size: int = 50265,
+    runs: int = 10,
+    intra_threads: int = 1,
+) -> dict[str, Any]:
+    """Benchmark ONNX serving RSS and latency in a clean process with zero torch imports."""
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            _SUBPROCESS_BENCH,
+            str(model_path),
+            str(num_chunks),
+            str(seq_len),
+            str(vocab_size),
+            str(runs),
+            str(intra_threads),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    parsed: dict[str, Any] = json.loads(proc.stdout.strip().splitlines()[-1])
+    if parsed.get("torch_loaded"):
+        raise RuntimeError("Clean RSS subprocess unexpectedly imported torch")
+    return parsed
+
+
 def export_and_quantize(
     detector: RobustChunkDetector,
     *,
@@ -92,13 +165,18 @@ def export_and_quantize(
     vocab_size: int = 50265,
     max_parity_diff: float = 1e-4,
     max_rss_mb: float | None = None,
-    intra_threads: int = 2,
+    intra_threads: int = 1,
     bench_runs: int = 10,
+    bench_chunks: int = 6,
+    bench_seq_len: int = 256,
+    pre_process: bool = True,
+    reduce_range: bool = False,
     seed: int = 42,
 ) -> dict[str, Any]:
-    """Export inference-only FP32 + dynamic INT8 ONNX, verify parity/drift/RSS, write manifest."""
+    """Export inference-only FP32 + INT8 ONNX, verify parity/drift/clean RSS, write manifest."""
     output_dir.mkdir(parents=True, exist_ok=True)
     fp32_path = output_dir / "model_fp32.onnx"
+    prep_path = output_dir / "model_fp32_prep.onnx"
     int8_path = output_dir / "model_int8.onnx"
     meta_path = output_dir / "serving_meta.json"
 
@@ -114,38 +192,26 @@ def export_and_quantize(
     if max_chunks > 1:
         dummy_valid[1, max_chunks - 1 :] = False
 
-    export_kwargs: dict[str, Any] = {
-        "input_names": ["chunks", "token_mask", "valid_mask"],
-        "output_names": ["logits", "chunk_weights"],
-        "dynamic_axes": {
+    # Pin dynamo=False explicitly so PyTorch 2.9+ stays compatible with dynamic_axes.
+    torch.onnx.export(
+        infer_model,
+        (dummy_chunks, dummy_tok_mask, dummy_valid),
+        str(fp32_path),
+        input_names=["chunks", "token_mask", "valid_mask"],
+        output_names=["logits", "chunk_weights"],
+        dynamic_axes={
             "chunks": {0: "batch", 1: "num_chunks", 2: "seq_len"},
             "token_mask": {0: "batch", 1: "num_chunks", 2: "seq_len"},
             "valid_mask": {0: "batch", 1: "num_chunks"},
             "logits": {0: "batch"},
             "chunk_weights": {0: "batch", 1: "num_chunks"},
         },
-        "opset_version": 17,
-        "do_constant_folding": True,
-    }
-    try:
-        torch.onnx.export(
-            infer_model,
-            (dummy_chunks, dummy_tok_mask, dummy_valid),
-            str(fp32_path),
-            dynamo=False,
-            **export_kwargs,
-        )
-    except TypeError:
-        torch.onnx.export(
-            infer_model,
-            (dummy_chunks, dummy_tok_mask, dummy_valid),
-            str(fp32_path),
-            **export_kwargs,
-        )
-
+        opset_version=17,
+        do_constant_folding=True,
+        dynamo=False,
+    )
     onnx.checker.check_model(str(fp32_path))
 
-    # Build deterministic probe inputs covering dynamic batch and chunk counts.
     probes: list[tuple[Tensor, Tensor, Tensor]] = [
         (dummy_chunks, dummy_tok_mask, dummy_valid),
         (
@@ -172,16 +238,28 @@ def export_and_quantize(
             f"FP32 PyTorch vs ONNX parity failed: max_abs_diff={max_diff:.3e} >= {max_parity_diff}"
         )
 
+    quant_input = fp32_path
+    preprocessed_ok = False
+    if pre_process:
+        from onnxruntime.quantization.shape_inference import quant_pre_process
+
+        try:
+            quant_pre_process(str(fp32_path), str(prep_path), skip_symbolic_shape=False)
+            quant_input = prep_path
+            preprocessed_ok = True
+        except Exception:
+            quant_input = fp32_path
+
     quantize_dynamic(
-        model_input=str(fp32_path),
+        model_input=str(quant_input),
         model_output=str(int8_path),
         weight_type=QuantType.QInt8,
+        reduce_range=reduce_range,
     )
+    if prep_path.is_file():
+        prep_path.unlink()
 
-    rss_before = _rss_mb()
     int8_sess = _ort_session(int8_path, intra_threads=intra_threads)
-    rss_after_load = _rss_mb()
-
     agree = 0
     total = 0
     max_prob_drift = 0.0
@@ -192,16 +270,18 @@ def export_and_quantize(
         total += int(fp_probs.shape[0])
         max_prob_drift = max(max_prob_drift, float(np.max(np.abs(fp_probs - q_probs))))
 
-    latencies_ms: list[float] = []
-    p_ch, p_tm, p_vm = dummy_chunks.numpy(), dummy_tok_mask.numpy(), dummy_valid.numpy()
-    for _ in range(max(1, bench_runs)):
-        t0 = time.perf_counter()
-        _run_ort(int8_sess, p_ch, p_tm, p_vm)
-        latencies_ms.append((time.perf_counter() - t0) * 1000.0)
-    rss_peak = max(rss_before, rss_after_load, _rss_mb())
-
+    eff_bench_seq = min(bench_seq_len, seq_len) if vocab_size <= 512 else bench_seq_len
+    bench = measure_serving_rss_subprocess(
+        int8_path,
+        num_chunks=bench_chunks,
+        seq_len=eff_bench_seq,
+        vocab_size=vocab_size,
+        runs=bench_runs,
+        intra_threads=intra_threads,
+    )
+    rss_peak = float(bench["subprocess_rss_peak_mb"])
     if max_rss_mb is not None and rss_peak > max_rss_mb:
-        raise RuntimeError(f"INT8 serving RSS {rss_peak:.1f} MB exceeded cap {max_rss_mb:.1f} MB")
+        raise RuntimeError(f"Clean INT8 RSS {rss_peak:.1f} MB exceeded cap {max_rss_mb:.1f} MB")
 
     manifest: dict[str, Any] = {
         "source_checkpoint": source_checkpoint,
@@ -215,13 +295,16 @@ def export_and_quantize(
         "int8_onnx": int8_path.name,
         "fp32_size_mb": round(fp32_path.stat().st_size / (1024.0 * 1024.0), 3),
         "int8_size_mb": round(int8_path.stat().st_size / (1024.0 * 1024.0), 3),
+        "quant_pre_processed": preprocessed_ok,
+        "reduce_range": reduce_range,
         "parity_max_abs_diff": round(max_diff, 8),
         "int8_class_agreement": round(agree / max(1, total), 4),
         "int8_max_prob_drift": round(max_prob_drift, 6),
-        "cpu_latency_p50_ms": round(float(np.percentile(latencies_ms, 50)), 2),
-        "cpu_latency_p95_ms": round(float(np.percentile(latencies_ms, 95)), 2),
-        "rss_mb_after_load": round(rss_after_load, 1),
-        "rss_mb_peak": round(rss_peak, 1),
+        "bench_shape": bench["shape"],
+        "cpu_latency_p50_ms": bench["cpu_latency_p50_ms"],
+        "cpu_latency_p95_ms": bench["cpu_latency_p95_ms"],
+        "subprocess_rss_after_load_mb": bench["subprocess_rss_after_load_mb"],
+        "subprocess_rss_peak_mb": rss_peak,
         "temperature": None,
         "conformal_q_hat": None,
         "conformal_alpha": None,
@@ -235,7 +318,12 @@ def main() -> None:
     parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, default=Path("models/exported"))
     parser.add_argument("--max-rss-mb", type=float, default=400.0)
+    parser.add_argument("--intra-threads", type=int, default=1)
     parser.add_argument("--bench-runs", type=int, default=10)
+    parser.add_argument("--bench-chunks", type=int, default=6)
+    parser.add_argument("--bench-seq-len", type=int, default=256)
+    parser.add_argument("--no-pre-process", action="store_true")
+    parser.add_argument("--reduce-range", action="store_true")
     args = parser.parse_args()
 
     ckpt = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
@@ -257,7 +345,12 @@ def main() -> None:
         max_chunks=int(meta.get("max_chunks", 3)),
         pad_id=int(meta.get("pad_id", 1)),
         max_rss_mb=args.max_rss_mb,
+        intra_threads=args.intra_threads,
         bench_runs=args.bench_runs,
+        bench_chunks=args.bench_chunks,
+        bench_seq_len=args.bench_seq_len,
+        pre_process=not args.no_pre_process,
+        reduce_range=args.reduce_range,
     )
     print(json.dumps(manifest, indent=2))
 
