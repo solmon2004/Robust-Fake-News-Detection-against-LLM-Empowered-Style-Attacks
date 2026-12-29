@@ -28,6 +28,7 @@ from fakenews.eval.metrics import (
     compute_classification_metrics,
     compute_union_asr,
 )
+from fakenews.models.numpy_head import load_head_weights
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(SCRIPTS_DIR) not in sys.path:
@@ -101,6 +102,7 @@ def _eval_one_dataset(
     *,
     dataset: str,
     session: ort.InferenceSession,
+    head_weights: Any,
     meta: dict[str, Any],
     processed_dir: Path,
     tokenize_fn: Callable[[str], Sequence[int]],
@@ -127,6 +129,7 @@ def _eval_one_dataset(
         for i, r in enumerate(clean_rows)
     ]
 
+    pooling = str(meta["pooling"])
     temperature = float(meta["temperature"])
     q_hat = float(meta["conformal_q_hat"])
     chunk_size = int(meta["chunk_size"])
@@ -151,6 +154,8 @@ def _eval_one_dataset(
             session,
             rows,
             tokenize_fn,
+            head_weights=head_weights,
+            pooling=pooling,
             chunk_size=chunk_size,
             stride=stride,
             max_chunks=max_chunks,
@@ -219,6 +224,8 @@ def _eval_one_dataset(
             session,
             raw_rows,
             tokenize_fn,
+            head_weights=head_weights,
+            pooling=pooling,
             chunk_size=chunk_size,
             stride=stride,
             max_chunks=max_chunks,
@@ -296,9 +303,17 @@ def evaluate_datasets(
     if not model_path.is_file():
         raise FileNotFoundError(f"INT8 ONNX model not found: {model_path}")
 
+    head_path = export_dir / str(meta["head_weights"])
+    if not head_path.is_file():
+        raise FileNotFoundError(f"Head weights archive not found: {head_path}")
+    head_weights = load_head_weights(head_path)
+
     opts = ort.SessionOptions()
     opts.intra_op_num_threads = intra_op_threads
     opts.inter_op_num_threads = 1
+    opts.enable_cpu_mem_arena = False
+    opts.enable_mem_pattern = False
+    opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
     session = ort.InferenceSession(
         str(model_path), sess_options=opts, providers=["CPUExecutionProvider"]
     )
@@ -325,6 +340,7 @@ def evaluate_datasets(
         report["datasets"][ds] = _eval_one_dataset(
             dataset=ds,
             session=session,
+            head_weights=head_weights,
             meta=meta,
             processed_dir=processed_dir,
             tokenize_fn=tokenize_fn,

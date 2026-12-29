@@ -27,6 +27,7 @@ from fakenews.eval.conformal import (
     fit_split_conformal,
     sweep_conformal_alphas,
 )
+from fakenews.models.numpy_head import load_head_weights, score_article_ort
 
 
 def chunk_ids_numpy(
@@ -88,6 +89,8 @@ def _score_rows_ort(
     rows: Sequence[dict[str, Any]],
     tokenize_fn: Callable[[str], Sequence[int]],
     *,
+    head_weights: dict[str, NDArray[np.float32]],
+    pooling: str,
     chunk_size: int,
     stride: int,
     max_chunks: int,
@@ -102,15 +105,8 @@ def _score_rows_ort(
         ch, tm, vm = chunk_ids_numpy(
             ids, chunk_size=chunk_size, stride=stride, max_chunks=max_chunks, pad_id=pad_id
         )
-        outs = session.run(
-            None,
-            {
-                "chunks": ch[None, :, :],
-                "token_mask": tm[None, :, :],
-                "valid_mask": vm[None, :],
-            },
-        )
-        logits_out.append(np.asarray(outs[0][0], dtype=np.float64))
+        logits, _ = score_article_ort(session, head_weights, pooling, ch, tm, vm)
+        logits_out.append(logits)
         labels_out.append(int(row["label"]))
     return np.stack(logits_out, axis=0), np.asarray(labels_out, dtype=np.int64)
 
@@ -164,9 +160,18 @@ def calibrate_exported_onnx(
             )
         cal_split_names.append(sname)
 
+    head_path = export_dir / str(meta["head_weights"])
+    if not head_path.is_file():
+        raise FileNotFoundError(f"Head weights archive not found: {head_path}")
+    head_weights = load_head_weights(head_path)
+    pooling = str(meta["pooling"])
+
     opts = ort.SessionOptions()
     opts.intra_op_num_threads = intra_threads
     opts.inter_op_num_threads = 1
+    opts.enable_cpu_mem_arena = False
+    opts.enable_mem_pattern = False
+    opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
     session = ort.InferenceSession(
         str(model_path), sess_options=opts, providers=["CPUExecutionProvider"]
     )
@@ -180,6 +185,8 @@ def calibrate_exported_onnx(
         session,
         val_temp,
         tokenize_fn,
+        head_weights=head_weights,
+        pooling=pooling,
         chunk_size=chunk_size,
         stride=stride,
         max_chunks=max_chunks,
@@ -192,6 +199,8 @@ def calibrate_exported_onnx(
         session,
         cal_rows,
         tokenize_fn,
+        head_weights=head_weights,
+        pooling=pooling,
         chunk_size=chunk_size,
         stride=stride,
         max_chunks=max_chunks,

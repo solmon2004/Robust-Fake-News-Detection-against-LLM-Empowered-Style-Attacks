@@ -40,19 +40,27 @@ def test_export_onnx_strips_training_heads_and_passes_parity_and_int8(tmp_path: 
         bench_runs=3,
     )
 
-    assert (out_dir / "model_fp32.onnx").is_file()
-    assert (out_dir / "model_int8.onnx").is_file()
+    assert (out_dir / "encoder_fp32.onnx").is_file()
+    assert (out_dir / "encoder_int8.onnx").is_file()
+    assert (out_dir / "head_weights.npz").is_file()
     assert (out_dir / "serving_meta.json").is_file()
 
-    # Verify training-only heads were stripped from the ONNX graph.
-    model = onnx.load(str(out_dir / "model_fp32.onnx"))
+    # Verify training-only heads and aggregator were stripped from the encoder ONNX graph.
+    model = onnx.load(str(out_dir / "encoder_fp32.onnx"))
     init_names = [init.name for init in model.graph.initializer]
+    input_names = [inp.name for inp in model.graph.input]
     output_names = [out.name for out in model.graph.output]
-    assert output_names == ["logits", "chunk_weights"]
-    assert not any("style_head" in n or "attr_head" in n or "grl" in n for n in init_names)
+    assert input_names == ["input_ids", "attention_mask"]
+    assert output_names == ["cls_embedding"]
+    assert not any(
+        tok in n for n in init_names for tok in ("style_head", "attr_head", "grl", "veracity_head")
+    )
 
     saved = json.loads((out_dir / "serving_meta.json").read_text(encoding="utf-8"))
     assert saved == manifest
+    assert saved["serving_mode"] == "chunked_encoder_numpy_head"
+    assert saved["int8_onnx"] == "encoder_int8.onnx"
+    assert saved["head_weights"] == "head_weights.npz"
     assert saved["parity_max_abs_diff"] < 1e-4
     assert 0.0 <= saved["int8_class_agreement"] <= 1.0
     assert saved["int8_max_prob_drift"] < 0.25
