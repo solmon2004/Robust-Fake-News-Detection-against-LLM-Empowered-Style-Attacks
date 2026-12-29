@@ -21,9 +21,9 @@ htmlcov/
 *.pt
 *.safetensors
 *.onnx
-models/
+/models/
 data/raw/
 data/processed/
 data/attacks/
-checkpoints/
-logs/
+/checkpoints/
+/logs/

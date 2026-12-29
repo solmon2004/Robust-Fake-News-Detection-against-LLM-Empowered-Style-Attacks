@@ -101,3 +101,15 @@ def test_split_conformal_prediction_sets_sweep_and_separate_coverage() -> None:
     shifted_probs = np.column_stack([probs[:, 1], probs[:, 0]])
     attacked_eval = evaluate_conformal_coverage(shifted_probs, labels, q_hat)
     assert attacked_eval["coverage"] < clean_eval["coverage"]
+
+
+def test_split_conformal_uses_exact_k_minus_1_rank_and_returns_one_when_k_gt_n() -> None:
+    # Scores s_i = 1 - p_true = [0.00, 0.05, 0.10, ..., 0.45] (n = 10)
+    s = np.linspace(0.0, 0.45, 10)
+    probs = np.column_stack([1.0 - s, s])
+    labels = np.zeros(10, dtype=np.int64)
+    splits = ["val_clean"] * 10
+    # alpha=0.20 -> k = ceil(11 * 0.8) = 9 -> exact order stat s[8] = 0.40 (not 0.45)
+    assert fit_split_conformal(probs, labels, alpha=0.20, split_names=splits) == pytest.approx(0.40)
+    # alpha=0.05 -> k = ceil(11 * 0.95) = 11 > 10 -> returns 1.0 ceiling (not max(s)=0.45)
+    assert fit_split_conformal(probs, labels, alpha=0.05, split_names=splits) == 1.0

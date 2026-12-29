@@ -41,8 +41,10 @@ def fit_split_conformal(
     _validate_calibration_splits(split_names, n)
 
     scores = 1.0 - probs[np.arange(n), y]
-    level = min(1.0, math.ceil((n + 1) * (1.0 - alpha)) / n)
-    return float(np.quantile(scores, level, method="higher"))
+    k = math.ceil((n + 1) * (1.0 - alpha))
+    if k > n:
+        return 1.0
+    return float(np.sort(scores)[k - 1])
 
 
 def predict_conformal_set(probs_row: NDArray[np.float64], q_hat: float) -> list[int]:
