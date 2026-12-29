@@ -28,3 +28,7 @@ $env:PYTHONPATH = "src"
 .\.venv\Scripts\ruff.exe check src scripts tests
 .\.venv\Scripts\mypy.exe
 ```
+
+## References
+
+- Jiaying Wu, Jiafeng Guo, and Bryan Hooi, "Fake News in Sheep's Clothing: Robust Fake News Detection Against LLM-Empowered Style Attacks," KDD 2024 (`doi:10.1145/3637528.3671977`) · Upstream benchmark repository: `https://github.com/jiayingwu19/SheepDog`
