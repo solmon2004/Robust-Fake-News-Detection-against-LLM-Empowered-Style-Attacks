@@ -26,7 +26,14 @@ Research-to-production NLP and ML-security pipeline for evaluating and improving
 - **Low-RSS Serving Export:** Chunk-by-chunk dynamic INT8 ONNX encoder **`119.03 MB`** (`4×` smaller than `473.52 MB` FP32) + `2.26 MB` NumPy head (`head_weights.npz`) + Rust `tokenizers` (`tokenizer.json`). FP32 parity `6.2e-7`, INT8 class agreement `1.0` (`max_prob_drift = 0.0034`).
 - **Memory footprint (zero `torch`, zero `transformers`):** Clean subprocess peak RSS **`277.1 MB`** (`202.5 MB` after load); live FastAPI + `encoder_int8.onnx` process RSS **`228.5–230.7 MB`** (1–3 chunks, under half of Render's `512 MB` limit).
 - **Calibration (disjoint `val_temp=473` / `val_cal=476`):** `T = 0.589618`, ECE **`0.0246 → 0.0037`**.
-- **Deduplicated `PolitiFact` INT8 ONNX vs. `B0` (`n=88`):** `clean 0.8749` (`0.8858` B0, raw upstream `0.8774`), `adv_A 0.7359` (`+2.02 pts` vs B0), `adv_B 0.7250` (`+2.99 pts` vs B0), `adv_C 0.7598`, `adv_D 0.7488`, `A5 dilution 0.6885` (`fake_recall = 0.4667`), `A6 noise 0.6613`. `A1` max drop reduced from `0.1907` (`B0`) to **`0.1499`**; selective error **`0.0000`** on `clean`, `adv_A..D`, and `A5`. See [MODEL_CARD.md](MODEL_CARD.md) for full CIs, calibration caveats (`val_cal_a2_n = 0`), and `A5`/`A6` limitations.
+- **Deduplicated `PolitiFact` INT8 ONNX vs. `B0` (`n=88`):** `clean 0.8749` (`0.8858` B0, raw upstream `0.8774`), `adv_A 0.7359` (`+2.02 pts` vs B0), `adv_B 0.7250` (`+2.99 pts` vs B0), `adv_C 0.7598`, `adv_D 0.7488`, `A5 dilution 0.6885` (`fake_recall = 0.4667`), `A6 noise 0.6613` (`0.6951` with `normalize_confusables`, `+3.38 pts` recovery, zero clean regression). `A1` max drop reduced from `0.1907` (`B0`) to **`0.1499`**; selective error **`0.0000`** on `clean`, `adv_A..D`, and `A5`.
+- **Zero-shot `LIAR2` OOD (`chengxuphd/liar2`, Apache-2.0, `n=200` balanced):** Macro-F1 `0.5818`, AUROC `0.6499`, conformal abstention `97.5%`, selective error **`0.0000`**. See [MODEL_CARD.md](MODEL_CARD.md) and [docs/error_analysis.md](docs/error_analysis.md).
+
+## Benchmarks & Memory Charts
+
+![PolitiFact Deduplicated Test: INT8 ONNX vs B0](docs/benchmarks/politifact_robustness.png)
+![Phase 0 Audit: Style Attacks Collapse Baseline TF-IDF](docs/benchmarks/data_audit_b0_drop.png)
+![Memory Engineering: Serving RSS Under 512 MB Free Tier](docs/benchmarks/serving_rss_budget.png)
 
 ## Local Setup, Web App & Quality Gates
 

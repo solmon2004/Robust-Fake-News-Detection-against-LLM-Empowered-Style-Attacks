@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field, field_validator
 from fakenews.api.benchmarks import load_benchmarks_payload
 from fakenews.api.gallery import GALLERY_BY_ID, GALLERY_SAMPLES
 from fakenews.attacks.dilution import apply_dilution_attack
-from fakenews.attacks.noise import apply_surface_noise
+from fakenews.attacks.noise import apply_surface_noise, normalize_confusables
 from fakenews.eval.calibration import softmax_2class
 from fakenews.eval.conformal import predict_conformal_set
 from fakenews.models.numpy_head import load_head_weights, pool_and_classify_numpy
@@ -221,6 +221,7 @@ class TorchFreeONNXPredictor:
 class VerifyRequest(BaseModel):
     text: str = Field(min_length=10, max_length=20000)
     alpha: float = 0.10
+    normalizeHomoglyphs: bool = False
 
     @field_validator("text")
     @classmethod
@@ -302,7 +303,8 @@ def create_app(
     def verify(payload: VerifyRequest) -> Any:
         if active_predictor is None:
             return _error_response(503, "MODEL_UNAVAILABLE", "Model artifacts are not loaded.")
-        return active_predictor.predict(payload.text, alpha=payload.alpha)
+        text = normalize_confusables(payload.text) if payload.normalizeHomoglyphs else payload.text
+        return active_predictor.predict(text, alpha=payload.alpha)
 
     @app.get("/v1/gallery")
     def gallery() -> dict[str, Any]:

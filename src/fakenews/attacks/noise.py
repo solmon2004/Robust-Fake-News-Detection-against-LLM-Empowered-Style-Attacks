@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import unicodedata
+
 import numpy as np
 
 _HOMOGLYPHS = {
@@ -10,6 +12,40 @@ _HOMOGLYPHS = {
     "o": "\u043e",  # Cyrillic o
     "c": "\u0441",  # Cyrillic c
 }
+
+# Broad Cyrillic/Greek confusable table covering A6 and common spoofing glyphs.
+_CONFUSABLE_MAP = {
+    ord(v): k for k, v in _HOMOGLYPHS.items()
+} | {
+    ord("\u0440"): "p",  # Cyrillic er
+    ord("\u0445"): "x",  # Cyrillic ha
+    ord("\u0456"): "i",  # Cyrillic byelorussian-ukrainian i
+    ord("\u0443"): "y",  # Cyrillic u
+    ord("\u0410"): "A",  # Cyrillic A
+    ord("\u0412"): "B",  # Cyrillic Ve
+    ord("\u0415"): "E",  # Cyrillic Ie
+    ord("\u041a"): "K",  # Cyrillic Ka
+    ord("\u041c"): "M",  # Cyrillic Em
+    ord("\u041d"): "H",  # Cyrillic En
+    ord("\u041e"): "O",  # Cyrillic O
+    ord("\u0420"): "P",  # Cyrillic Er
+    ord("\u0421"): "C",  # Cyrillic Es
+    ord("\u0422"): "T",  # Cyrillic Te
+    ord("\u0425"): "X",  # Cyrillic Ha
+    ord("\u03b1"): "a",  # Greek alpha
+    ord("\u03bf"): "o",  # Greek omicron
+    ord("\u03c1"): "p",  # Greek rho
+    ord("\u200b"): None,  # Zero-width space
+    ord("\u200c"): None,  # Zero-width non-joiner
+    ord("\u200d"): None,  # Zero-width joiner
+    ord("\ufeff"): None,  # Byte-order mark
+    ord("\u00ad"): None,  # Soft hyphen
+}
+
+
+def normalize_confusables(text: str) -> str:
+    """Normalize NFKC compatibility forms, strip zero-width chars, and fold common homoglyphs."""
+    return unicodedata.normalize("NFKC", text).translate(_CONFUSABLE_MAP)
 
 
 def apply_surface_noise(

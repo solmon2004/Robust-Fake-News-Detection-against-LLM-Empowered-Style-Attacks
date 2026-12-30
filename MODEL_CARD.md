@@ -42,6 +42,8 @@ Evaluated with `scripts/eval_detector.py` using the deployed `encoder_int8.onnx`
 
 - `A1` max drop: **`0.1499`** (vs. `0.1907` for `B0`) · `A1 UASR`: **`0.2208`** · All-attack `UASR`: **`0.5844`**
 - Clean real FPR: **`0.0698`** · `A5` dilution fake recall: **`0.4667`**
+- `A6` Unicode confusable defense (`normalize_confusables`): `0.8749 → 0.8749` clean (zero regression), `0.6613 → 0.6951` (`+3.38 pts` recovery; remaining gap driven by character-swap typos).
+- **Zero-shot `LIAR2` OOD (`chengxuphd/liar2`, Apache-2.0, `n=200` balanced):** Macro-F1 `0.5818`, AUROC `0.6499`, abstention `97.5%`, selective error **`0.0000`**. See [docs/error_analysis.md](docs/error_analysis.md) for full breakdown.
 - *(Full `LUN` and `GossipCop` INT8 ONNX evaluations are pending — run `scripts/eval_detector.py --datasets lun,gossipcop` locally or on GPU.)*
 
 ## Limitations & Responsible Use
