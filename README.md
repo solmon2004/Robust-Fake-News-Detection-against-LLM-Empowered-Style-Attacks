@@ -1,5 +1,7 @@
 # Robust Fake News Detection against LLM-Empowered Style Attacks
 
+**Live Demo:** https://robust-fake-news-detection.onrender.com · **Release Artifacts:** [v1.0.0](https://github.com/solmon2004/Robust-Fake-News-Detection-against-LLM-Empowered-Style-Attacks/releases/tag/v1.0.0)
+
 Research-to-production NLP and ML-security pipeline for evaluating and improving fake news detection robustness under LLM-empowered style, framing, unseen-generator, adaptive, long-context dilution, and surface-noise attacks.
 
 ## Data Provenance & Hygiene
