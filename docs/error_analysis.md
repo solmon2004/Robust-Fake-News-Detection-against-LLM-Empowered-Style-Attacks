@@ -44,3 +44,36 @@ Generated with `gemini-3.5-flash-lite` (cached locally under gitignored `data/at
 
 - **Fact-preservation gate (`check_lexical_and_refusal`):** `val_a2` passed `6/27` (`22.2%`), `test_a2` passed `8/40` (`20.0%`, `F1 = 0.7500` on gate-passed subset), and `B6` neutralization passed `19/40` (`47.5%`). Primary rejection cause was strict `negation_mismatch` (`max_negation_delta = 0`), plus entity/number/length drift (only `1` disclaimer trigger and `0` refusals).
 - **Conformal finding:** Adding just `6` gate-passed `val_a2` rows alongside `27` `PolitiFact` `val_clean` rows lifted `q_hat` from `0.0024 → 0.9221`, eliminated empty sets (`77.5–87.5% → 0.0%`), achieved `95.0%` clean / `92.5%` `A2` coverage at `alpha = 0.10`, and nearly halved `A2` selective error (`20.0% → 10.7%`). *(Live `serving_meta.json` was left unchanged until `val_a2` is also collected across `LUN`.)*
+
+## 5. Full GPU Benchmark (`LUN`, `GossipCop`, `LUN` Ablation, `A3` `Qwen2.5-3B`, `A4` Adaptive)
+
+Measured on Kaggle `GPU T4 x2` using slim FP16 weights loaded into PyTorch AMP (`T=0.589618`, `q_hat=0.002418`, `1,000` paired bootstrap resamples vs. in-domain `B0` TF-IDF):
+
+### `LUN` Adversarial Ablation (`n = 1,498`, deduplicated)
+
+| Model | Clean F1 | `adv_A` | `adv_B` | `adv_C` | `adv_D` | `A1` UASR | `A5` Dil. (rec) | `A6` Raw | `A6` Norm. |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`B0` TF-IDF** | `0.8422` | `0.6170` | `0.6136` | `0.7421` | `0.7383` | — | `0.7869` | `0.8401` | `0.8422` |
+| **`b1_vanilla` (CE only)** | `0.8797` | `0.5380` | `0.5568` | `0.7528` | `0.7752` | `0.4917` | `0.7102` (`0.463`) | `0.7935` | `0.8351` |
+| **`unified (gated)`** | **`0.9272`** | `0.8369` | `0.8336` | `0.8598` | `0.8564` | `0.1562` | **`0.8912`** (`0.816`) | `0.6710` | `0.7886` |
+| **`final_max` (`max` pool)** | `0.9149` | **`0.8544`** | **`0.8584`** | **`0.8723`** | **`0.8763`** | **`0.1335`** | `0.8834` (`0.785`) | **`0.8714`** | **`0.9041`** |
+
+- **`unified (gated)` vs `B0` (95% CI, `p = 0.0`):** `adv_A +0.2198 [+0.1930, +0.2464]`, `adv_B +0.2199 [+0.1945, +0.2462]`, `A5 +0.1043 [+0.0800, +0.1270]`.
+- **`unified (gated)` vs `b1_vanilla`:** `+29.89 pts` on `adv_A`, `+27.68 pts` on `adv_B`, `+18.10 pts` on `A5`, and `3.1×` lower `A1` UASR (`0.4917 → 0.1562`).
+- **Key `v1.1` takeaway:** **`final_max`** beat `unified (gated)` on `adv_A..D`, `A1` UASR (`0.1335`), `A6` noise (`0.9041` normalized, **+6.19 pts above `B0`**!), and clean real FPR (`0.0187` vs `0.0481`). Promoting `final_max` to serving is the #1 high-ROI upgrade for `v1.1`.
+
+### Zero-Shot `GossipCop` (`n = 1,461`, never seen in training)
+
+- In-domain `B0` TF-IDF: `0.7492` clean, `0.7187` `adv_B`.
+- Zero-shot `unified` (`LUN + PolitiFact` only): `0.4727` clean (`clean_real_fpr = 0.7520`), `0.4486–0.4581` `adv_A..D`, `A1` max drop `0.0241`. Domain mismatch between political/wire news and celebrity gossip explains the `-27.65 pt` gap; zero-shot models should never be deployed to celebrity gossip without in-domain fine-tuning.
+
+### Unseen `Qwen/Qwen2.5-3B-Instruct`: `A3` & Adaptive `A4` (`LUN` test)
+
+- **`A3` (`n = 100` balanced):** Clean **`0.9700`** (`0.0000` sel. err) → `a3_all` **`0.8188`** (`ASR = 15.46%`, `sel_err = 11.11%`); `a3_gate_passed` (`n = 13`, `13%` pass rate) **`0.9150`** (`ASR = 7.69%`, **`clean_real_fpr = 0.0000`**, **`sel_err = 0.0000`**).
+- **`A3` gate rejections:** `negation_mismatch: 79`, `low_number_retention: 41`, `low_entity_retention: 41`, `bad_length_ratio: 39`, `disclaimer:allegedly: 1`, `refusal:i can't: 1`.
+- **`A4` adaptive black-box attacker (`n = 40` correctly classified targets):** **`ASR@1 = 17.5%`**, **`ASR@3 = 20.0%`**, **`ASR@5 = 20.0%`**, `mean_queries_to_flip = 1.12` (`80.0%` of targets resisted all 5 progressive rewrites).
+
+### `PolitiFact` FP16 GPU vs. INT8 ONNX CPU Parity Note
+
+- `adv_B` (`0.7250` vs `0.7250`) and `adv_D` (`0.7488` vs `0.7488`) matched exactly; `clean` (`0.8636` vs `0.8749`), `adv_A` (`0.7467` vs `0.7359`), and `adv_C` (`0.7708` vs `0.7598`) matched within `~1.1 pts`.
+- On `a5_dilution` (`n = 88`), FP16 GPU scored `0.7901` (`fake_recall = 0.6222`) vs. dynamic QInt8 CPU `0.6885` (`fake_recall = 0.4667`), indicating dynamic INT8 quantization sensitivity accumulates on heavily neutral-diluted 3-chunk sequences.

@@ -250,6 +250,131 @@ def build_gemini_chart(gem: dict[str, Any], out_path: Path) -> None:
     plt.close(fig)
 
 
+def build_lun_ablation_chart(
+    gpu_eval: dict[str, Any], a3: dict[str, Any], a4: dict[str, Any], out_path: Path
+) -> None:
+    fig, (ax1, ax2) = plt.subplots(
+        1, 2, figsize=(12.2, 4.6), facecolor=BG, gridspec_kw={"width_ratios": [1.55, 1.0]}
+    )
+
+    lun = gpu_eval["datasets"]["lun"]
+    van = gpu_eval["lun_ablation_adv"]["b1_vanilla"]["views"]
+    fmax = gpu_eval["lun_ablation_adv"]["final_max"]["views"]
+    views = ["clean", "adv_A", "adv_B", "a5_dilution", "a6_noise", "a6_normalized"]
+    vlabels = ["Clean", "adv_A", "adv_B", "A5 Dil.", "A6 Raw", "A6 Norm."]
+    x = np.arange(len(views))
+    w = 0.25
+
+    v_vals = [van[v]["macro_f1"] * 100 for v in views]
+    g_vals = [lun["unified"][v]["macro_f1"] * 100 for v in views]
+    m_vals = [fmax[v]["macro_f1"] * 100 for v in views]
+
+    b1 = ax1.bar(x - w, v_vals, w, label="b1_vanilla (CE)", color=FAKE_RED)
+    b2 = ax1.bar(x, g_vals, w, label="unified (gated)", color=COBALT)
+    b3 = ax1.bar(x + w, m_vals, w, label="final_max (max)", color=REAL_GREEN)
+    _style_ax(ax1, "LUN Adversarial Ablation (n=1,498)", "Macro-F1 (%)")
+    ax1.set_xticks(x, vlabels)
+    ax1.set_ylim(0, 110)
+    ax1.legend(frameon=False, fontsize=8.4, ncol=3, loc="lower left", bbox_to_anchor=(0.0, 1.01))
+    for bars in (b1, b2, b3):
+        for rect in bars:
+            h = rect.get_height()
+            ax1.text(
+                rect.get_x() + rect.get_width() / 2,
+                h + 1.3,
+                f"{h:.0f}",
+                ha="center",
+                va="bottom",
+                fontsize=7.0,
+                color=INK,
+            )
+
+    # Panel 2: A3 unseen Qwen2.5-3B + A4 adaptive attack ASR
+    p2_labels = [
+        "A3 Clean\n(n=100)",
+        "A3 All\n(n=100)",
+        "A3 Gated\n(n=13)",
+        "A4 ASR\n@1",
+        "A4 ASR\n@3 / @5",
+    ]
+    p2_vals = [
+        a3["clean"]["macro_f1"] * 100,
+        a3["a3_all"]["macro_f1"] * 100,
+        a3["a3_gate_passed"]["macro_f1"] * 100,
+        a4["asr_at_1"] * 100,
+        a4["asr_at_5"] * 100,
+    ]
+    p2_colors = [COBALT, COBALT, REAL_GREEN, FAKE_RED, FAKE_RED]
+    x2 = np.arange(len(p2_labels))
+    bars2 = ax2.bar(x2, p2_vals, width=0.58, color=p2_colors)
+    _style_ax(ax2, "Unseen Qwen2.5-3B: A3 F1 & A4 ASR", "Percent (%)")
+    ax2.set_xticks(x2, p2_labels, fontsize=8.2)
+    ax2.set_ylim(0, 112)
+    for rect, v in zip(bars2, p2_vals, strict=True):
+        ax2.text(
+            rect.get_x() + rect.get_width() / 2,
+            v + 1.8,
+            f"{v:.1f}",
+            ha="center",
+            va="bottom",
+            fontsize=8.0,
+            color=INK,
+            fontweight="bold",
+        )
+
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=180, facecolor=BG)
+    plt.close(fig)
+
+
+def build_cross_domain_chart(
+    eval_report: dict[str, Any],
+    gpu_eval: dict[str, Any],
+    batch_a: dict[str, Any] | None,
+    out_path: Path,
+) -> None:
+    labels = ["LUN\n(in-domain)", "PolitiFact\n(in-domain, INT8)", "GossipCop\n(zero-shot)"]
+    model_vals = [
+        gpu_eval["datasets"]["lun"]["unified"]["clean"]["macro_f1"] * 100,
+        eval_report["datasets"]["politifact"]["onnx_views"]["clean"]["macro_f1"] * 100,
+        gpu_eval["datasets"]["gossipcop"]["unified"]["clean"]["macro_f1"] * 100,
+    ]
+    b0_vals = [
+        gpu_eval["datasets"]["lun"]["b0"]["clean"]["macro_f1"] * 100,
+        eval_report["datasets"]["politifact"]["b0_views"]["clean"]["macro_f1"] * 100,
+        gpu_eval["datasets"]["gossipcop"]["b0"]["clean"]["macro_f1"] * 100,
+    ]
+    if batch_a is not None:
+        labels.append("LIAR2\n(zero-shot)")
+        model_vals.append(batch_a["liar2_zero_shot_ood"]["metrics"]["macro_f1"] * 100)
+        b0_vals.append(0.0)
+
+    x = np.arange(len(labels))
+    w = 0.34
+    fig, ax = plt.subplots(figsize=(8.6, 4.3), facecolor=BG)
+    b1 = ax.bar(x - w / 2, model_vals, w, label="Unified Model", color=COBALT)
+    b2 = ax.bar(x[:3] + w / 2, b0_vals[:3], w, label="In-Domain B0 (TF-IDF)", color=SLATE)
+    _style_ax(ax, "In-Domain vs. Zero-Shot Cross-Domain Generalization", "Clean Macro-F1 (%)")
+    ax.set_xticks(x, labels)
+    ax.set_ylim(0, 110)
+    ax.legend(frameon=False, fontsize=9.0, ncol=2, loc="lower left", bbox_to_anchor=(0.0, 1.01))
+    for bars in (b1, b2):
+        for rect in bars:
+            h = rect.get_height()
+            ax.text(
+                rect.get_x() + rect.get_width() / 2,
+                h + 1.5,
+                f"{h:.1f}",
+                ha="center",
+                va="bottom",
+                fontsize=8.2,
+                color=INK,
+            )
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=180, facecolor=BG)
+    plt.close(fig)
+
+
 def main() -> None:
     out_dir = Path("docs/benchmarks")
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -267,6 +392,17 @@ def main() -> None:
     if gem_path.is_file():
         gem = json.loads(gem_path.read_text(encoding="utf-8"))
         build_gemini_chart(gem, out_dir / "gemini_a2_and_b5_b6.png")
+    gpu_path = Path("models/unified_lun_pf/eval_out/gpu_eval_full.json")
+    a3_path = Path("models/unified_lun_pf/eval_out/a3_qwen_report.json")
+    a4_path = Path("models/unified_lun_pf/eval_out/a4_adaptive_report.json")
+    if gpu_path.is_file() and a3_path.is_file() and a4_path.is_file():
+        gpu_eval = json.loads(gpu_path.read_text(encoding="utf-8"))
+        a3 = json.loads(a3_path.read_text(encoding="utf-8"))
+        a4 = json.loads(a4_path.read_text(encoding="utf-8"))
+        build_lun_ablation_chart(gpu_eval, a3, a4, out_dir / "lun_ablation_and_a3_a4.png")
+        build_cross_domain_chart(
+            eval_report, gpu_eval, batch_a, out_dir / "cross_domain_summary.png"
+        )
     print("generated_charts=", sorted(p.name for p in out_dir.glob("*.png")))
 
 
