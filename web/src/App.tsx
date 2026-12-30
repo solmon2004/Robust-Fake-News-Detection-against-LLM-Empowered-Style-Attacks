@@ -130,6 +130,7 @@ export default function App() {
   const [text, setText] = useState('');
   const [selectedSampleId, setSelectedSampleId] = useState<string | null>(null);
   const [alpha, setAlpha] = useState<number>(0.1);
+  const [normalizeHomoglyphs, setNormalizeHomoglyphs] = useState<boolean>(false);
   const [verifying, setVerifying] = useState(false);
   const [verifyError, setVerifyError] = useState<string | null>(null);
   const [verifyResult, setVerifyResult] = useState<VerifyResponse | null>(null);
@@ -161,7 +162,7 @@ export default function App() {
     setVerifyError(null);
     setVerifying(true);
     try {
-      const res = await api.verify(text, alpha);
+      const res = await api.verify(text, alpha, normalizeHomoglyphs);
       setVerifyResult(res);
       api.health().then(setHealth).catch(() => {});
     } catch (err) {
@@ -288,6 +289,14 @@ export default function App() {
                       {a.toFixed(2)}
                     </button>
                   ))}
+                  <label className="norm-toggle">
+                    <input
+                      type="checkbox"
+                      checked={normalizeHomoglyphs}
+                      onChange={(e) => setNormalizeHomoglyphs(e.target.checked)}
+                    />
+                    Normalize homoglyphs
+                  </label>
                 </div>
                 <button
                   type="button"

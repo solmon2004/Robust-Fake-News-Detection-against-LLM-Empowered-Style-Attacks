@@ -156,11 +156,11 @@ export const api = {
   health: () => fetch('/v1/health').then((r) => parseJsonOrThrow<HealthResponse>(r)),
   gallery: () =>
     fetch('/v1/gallery').then((r) => parseJsonOrThrow<{ samples: GallerySample[] }>(r)),
-  verify: (text: string, alpha: number) =>
+  verify: (text: string, alpha: number, normalizeHomoglyphs = false) =>
     fetch('/v1/verify', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, alpha }),
+      body: JSON.stringify({ text, alpha, normalizeHomoglyphs }),
     }).then((r) => parseJsonOrThrow<VerifyResponse>(r)),
   attackSample: (sampleId: string, attack: 'a5_dilution' | 'a6_noise') =>
     fetch('/v1/attack-sample', {

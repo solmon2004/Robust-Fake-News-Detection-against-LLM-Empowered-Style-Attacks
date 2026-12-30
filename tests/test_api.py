@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 class _FakePredictor:
     def __init__(self) -> None:
+        self.last_text = ""
         self.meta: dict[str, Any] = {
             "serving_mode": "chunked_encoder_numpy_head",
             "backbone": "roberta-base",
@@ -30,6 +31,7 @@ class _FakePredictor:
         }
 
     def predict(self, text: str, *, alpha: float = 0.10) -> dict[str, Any]:
+        self.last_text = text
         is_fake = "shocking" in text.lower() or "secret" in text.lower()
         p_fake = 0.998 if is_fake else 0.002
         p_real = 1.0 - p_fake
@@ -72,7 +74,8 @@ def test_api_contracts_validation_and_torch_free(tmp_path: Path) -> None:
         ]
     )
 
-    app = create_app(model_dir=tmp_path, predictor=_FakePredictor(), load_real_model=False)
+    fake = _FakePredictor()
+    app = create_app(model_dir=tmp_path, predictor=fake, load_real_model=False)
     client = TestClient(app)
 
     health = client.get("/v1/health")
@@ -132,6 +135,18 @@ def test_api_contracts_validation_and_torch_free(tmp_path: Path) -> None:
     )
     assert atk_404.status_code == 404
     assert atk_404.json()["error"]["code"] == "SAMPLE_NOT_FOUND"
+
+    # Verify optional normalizeHomoglyphs folds Cyrillic confusables before inference.
+    spoof_resp = client.post(
+        "/v1/verify",
+        json={
+            "text": "Th\u0435 \u0430g\u0435n\u0441y \u0430pproved the budg\u0435t report.",
+            "alpha": 0.10,
+            "normalizeHomoglyphs": True,
+        },
+    )
+    assert spoof_resp.status_code == 200
+    assert fake.last_text == "The agency approved the budget report."
 
     # Benchmarks endpoint exposes verified Phase 0 + Step 3-6 metadata even before eval finishes.
     bench = client.get("/v1/benchmarks")

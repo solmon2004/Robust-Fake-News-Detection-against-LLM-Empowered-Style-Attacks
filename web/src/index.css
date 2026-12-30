@@ -332,6 +332,25 @@ textarea:focus-visible {
   color: var(--cobalt);
 }
 
+.norm-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.norm-toggle input {
+  accent-color: var(--cobalt);
+  width: 14px;
+  height: 14px;
+  cursor: pointer;
+}
+
 .btn {
   appearance: none;
   border: none;
