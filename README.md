@@ -16,17 +16,29 @@ Research-to-production NLP and ML-security pipeline for evaluating and improving
 | **GossipCop** | 5,149 / 908 / 1,461 | 68 | `0 / 0 / 0` | `74.97% → 71.07%` |
 | **LUN** | 5,082 / 896 / 1,498 | 0 | `0 / 0 / 0` | `84.37% → 61.16%` |
 
-*(Measured `B0` scores above ran on the original upstream splits; Phase 2/3 evaluates both raw and deduplicated splits.)*
+*(Measured `B0` scores above ran on the original upstream splits.)*
 
-## Local Setup & Quality Gates
+## Trained Model, Export & `PolitiFact` INT8 Evaluation (Verified)
+
+- **Unified checkpoint (`lun` + `politifact`, `gated` pooling, `seed=42`):** Unweighted val Macro-F1 **`0.9611`** (`pooled = 0.9937`, `clean_fpr = 0.0042`).
+- **Low-RSS Serving Export:** Chunk-by-chunk dynamic INT8 ONNX encoder **`119.03 MB`** (`4×` smaller than `473.52 MB` FP32) + `2.26 MB` NumPy head (`head_weights.npz`) + Rust `tokenizers` (`tokenizer.json`). FP32 parity `6.2e-7`, INT8 class agreement `1.0` (`max_prob_drift = 0.0034`).
+- **Memory footprint (zero `torch`, zero `transformers`):** Clean subprocess peak RSS **`277.1 MB`** (`202.5 MB` after load); live FastAPI + `encoder_int8.onnx` process RSS **`228.5–230.7 MB`** (1–3 chunks, under half of Render's `512 MB` limit).
+- **Calibration (disjoint `val_temp=473` / `val_cal=476`):** `T = 0.589618`, ECE **`0.0246 → 0.0037`**.
+- **Deduplicated `PolitiFact` INT8 ONNX vs. `B0` (`n=88`):** `clean 0.8749` (`0.8858` B0, raw upstream `0.8774`), `adv_A 0.7359` (`+2.02 pts` vs B0), `adv_B 0.7250` (`+2.99 pts` vs B0), `adv_C 0.7598`, `adv_D 0.7488`, `A5 dilution 0.6885` (`fake_recall = 0.4667`), `A6 noise 0.6613`. `A1` max drop reduced from `0.1907` (`B0`) to **`0.1499`**; selective error **`0.0000`** on `clean`, `adv_A..D`, and `A5`. See [MODEL_CARD.md](MODEL_CARD.md) for full CIs, calibration caveats (`val_cal_a2_n = 0`), and `A5`/`A6` limitations.
+
+## Local Setup, Web App & Quality Gates
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+.\.venv\Scripts\python.exe -m pip install -e ".[dev,web]"
 $env:PYTHONPATH = "src"
 .\.venv\Scripts\python.exe -m pytest -v --cov=fakenews
 .\.venv\Scripts\ruff.exe check src scripts tests
 .\.venv\Scripts\mypy.exe
+
+# Run local web app (serves built web/dist + /v1/* API, zero torch/transformers)
+cd web; npm install; npm run build; cd ..
+.\.venv\Scripts\python.exe -m uvicorn fakenews.api.app:create_app --factory --host 127.0.0.1 --port 8000 --workers 1
 ```
 
 ## References

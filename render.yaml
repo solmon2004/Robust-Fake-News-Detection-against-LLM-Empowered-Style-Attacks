@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: robust-fake-news-detection
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /v1/health
+    envVars:
+      - key: ORT_INTRA_THREADS
+        value: "1"
+      - key: MODEL_DIR
+        value: /app/models/unified_lun_pf

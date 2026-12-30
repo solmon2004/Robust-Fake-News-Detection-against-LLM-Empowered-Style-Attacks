@@ -14,6 +14,9 @@ build/
 .coverage
 htmlcov/
 
+# Frontend
+node_modules/
+
 # Local secrets & runtime artifacts
 .agents/
 .env
@@ -21,6 +24,7 @@ htmlcov/
 *.pt
 *.safetensors
 *.onnx
+*.npz
 /models/
 data/raw/
 data/processed/
