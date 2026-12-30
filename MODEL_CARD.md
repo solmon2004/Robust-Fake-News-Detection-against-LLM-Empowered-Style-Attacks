@@ -43,7 +43,8 @@ Evaluated with `scripts/eval_detector.py` using the deployed `encoder_int8.onnx`
 - `A1` max drop: **`0.1499`** (vs. `0.1907` for `B0`) · `A1 UASR`: **`0.2208`** · All-attack `UASR`: **`0.5844`**
 - Clean real FPR: **`0.0698`** · `A5` dilution fake recall: **`0.4667`**
 - `A6` Unicode confusable defense (`normalize_confusables`): `0.8749 → 0.8749` clean (zero regression), `0.6613 → 0.6951` (`+3.38 pts` recovery; remaining gap driven by character-swap typos).
-- **Zero-shot `LIAR2` OOD (`chengxuphd/liar2`, Apache-2.0, `n=200` balanced):** Macro-F1 `0.5818`, AUROC `0.6499`, abstention `97.5%`, selective error **`0.0000`**. See [docs/error_analysis.md](docs/error_analysis.md) for full breakdown.
+- **Zero-shot `LIAR2` OOD (`chengxuphd/liar2`, Apache-2.0, `n=200` balanced):** Macro-F1 `0.5818`, AUROC `0.6499`, abstention `97.5%`, selective error **`0.0000`**.
+- **Gemini `A2` / `B5` / `B6` (`gemini-3.5-flash-lite`, `PolitiFact` `n=40` balanced):** INT8 ONNX `0.9000` clean / **`0.7980`** `A2` (vs. `B5` zero-shot Gemini `0.6703` clean / `0.4643` `A2`); `B6` neutralize + ONNX **`0.8249`** (`ASR = 0.1111`). Recalibrating on `PolitiFact` `val_clean (27) + val_a2 (6)` shifted `q_hat: 0.0024 → 0.9221`, eliminating empty sets (`87.5% → 0.0%`) with `92.5%` `A2` coverage and `10.7%` selective error. See [docs/error_analysis.md](docs/error_analysis.md) for full breakdown.
 - *(Full `LUN` and `GossipCop` INT8 ONNX evaluations are pending — run `scripts/eval_detector.py --datasets lun,gossipcop` locally or on GPU.)*
 
 ## Limitations & Responsible Use

@@ -27,11 +27,13 @@ Research-to-production NLP and ML-security pipeline for evaluating and improving
 - **Memory footprint (zero `torch`, zero `transformers`):** Clean subprocess peak RSS **`277.1 MB`** (`202.5 MB` after load); live FastAPI + `encoder_int8.onnx` process RSS **`228.5–230.7 MB`** (1–3 chunks, under half of Render's `512 MB` limit).
 - **Calibration (disjoint `val_temp=473` / `val_cal=476`):** `T = 0.589618`, ECE **`0.0246 → 0.0037`**.
 - **Deduplicated `PolitiFact` INT8 ONNX vs. `B0` (`n=88`):** `clean 0.8749` (`0.8858` B0, raw upstream `0.8774`), `adv_A 0.7359` (`+2.02 pts` vs B0), `adv_B 0.7250` (`+2.99 pts` vs B0), `adv_C 0.7598`, `adv_D 0.7488`, `A5 dilution 0.6885` (`fake_recall = 0.4667`), `A6 noise 0.6613` (`0.6951` with `normalize_confusables`, `+3.38 pts` recovery, zero clean regression). `A1` max drop reduced from `0.1907` (`B0`) to **`0.1499`**; selective error **`0.0000`** on `clean`, `adv_A..D`, and `A5`.
-- **Zero-shot `LIAR2` OOD (`chengxuphd/liar2`, Apache-2.0, `n=200` balanced):** Macro-F1 `0.5818`, AUROC `0.6499`, conformal abstention `97.5%`, selective error **`0.0000`**. See [MODEL_CARD.md](MODEL_CARD.md) and [docs/error_analysis.md](docs/error_analysis.md).
+- **Zero-shot `LIAR2` OOD (`chengxuphd/liar2`, Apache-2.0, `n=200` balanced):** Macro-F1 `0.5818`, AUROC `0.6499`, conformal abstention `97.5%`, selective error **`0.0000`**.
+- **Gemini `A2`, `val_a2` Recalibration & `B5`/`B6` (`gemini-3.5-flash-lite`, `PolitiFact` `n=40`):** Our INT8 ONNX hit **`0.9000` clean / `0.7980` `A2`** (`+33.4 pts` over zero-shot Gemini `B5` at `0.4643`!), `B6` neutralization recovered to **`0.8249`** (`ASR = 0.1111`), and adding `6` gate-passed `val_a2` rows shifted `q_hat: 0.0024 → 0.9221` (`0.0%` empty sets, `92.5%` `A2` coverage at `alpha=0.10`). See [MODEL_CARD.md](MODEL_CARD.md) and [docs/error_analysis.md](docs/error_analysis.md).
 
 ## Benchmarks & Memory Charts
 
 ![PolitiFact Deduplicated Test: INT8 ONNX vs B0](docs/benchmarks/politifact_robustness.png)
+![Gemini A2 Attack, B5/B6 Baselines, and Conformal Recalibration](docs/benchmarks/gemini_a2_and_b5_b6.png)
 ![Phase 0 Audit: Style Attacks Collapse Baseline TF-IDF](docs/benchmarks/data_audit_b0_drop.png)
 ![Memory Engineering: Serving RSS Under 512 MB Free Tier](docs/benchmarks/serving_rss_budget.png)
 

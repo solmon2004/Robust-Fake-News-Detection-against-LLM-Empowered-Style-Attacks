@@ -30,3 +30,17 @@ On the 6 curated synthetic demo articles, the deployed model scored **`5/6` corr
 - A humanizer paraphrase of that same paragraph dropped `p(fake)` by **`-59.69 pts`** (`93.49% → 33.80%`, `Argmax: REAL`), while conformal abstention returned **`ABSTAIN`** on both versions.
 
 **Root cause:** `LUN` outnumbers `PolitiFact` `17:1` in training (`5,082` vs. `296`), biasing representations toward `LUN` wire-service style. Balanced dataset sampling, `val_a2` reframing calibration, and evaluating `final_max` pooling against `A5` dilution (`0.4667` fake recall) are the primary `v1.1` improvements.
+
+## 4. `A2` Gemini Style-Inversion, `val_a2` Calibration & `B5`/`B6` (`PolitiFact`, `n = 40` balanced)
+
+Generated with `gemini-3.5-flash-lite` (cached locally under gitignored `data/attacks/gemini_cache.json`) and audited via `src/fakenews/attacks/fact_gate.py`:
+
+| System / Setting | Clean F1 | `A2` F1 | `A2` ASR | Notes |
+| :--- | :---: | :---: | :---: | :--- |
+| **`B5` Zero-shot `gemini-3.5-flash-lite`** | `0.6703` | `0.4643` | — | `40/40` parsed; below random on `A2` |
+| **INT8 ONNX (`clean-only` `q_hat=0.0024`)** | **`0.9000`** | **`0.7980`** | `0.1389` | `87.5%` empty sets on `A2`, `20.0%` sel. err |
+| **INT8 ONNX (`+val_a2` `q_hat=0.9221`)** | **`0.9000`** | **`0.7980`** | `0.1389` | **`0.0%` empty**, `92.5%` cov, `10.7%` sel. err |
+| **`B6` Gemini neutralize + INT8 ONNX** | — | **`0.8249`** | **`0.1111`** | `+2.69 pts` recovery over raw `A2` |
+
+- **Fact-preservation gate (`check_lexical_and_refusal`):** `val_a2` passed `6/27` (`22.2%`), `test_a2` passed `8/40` (`20.0%`, `F1 = 0.7500` on gate-passed subset), and `B6` neutralization passed `19/40` (`47.5%`). Primary rejection cause was strict `negation_mismatch` (`max_negation_delta = 0`), plus entity/number/length drift (only `1` disclaimer trigger and `0` refusals).
+- **Conformal finding:** Adding just `6` gate-passed `val_a2` rows alongside `27` `PolitiFact` `val_clean` rows lifted `q_hat` from `0.0024 → 0.9221`, eliminated empty sets (`77.5–87.5% → 0.0%`), achieved `95.0%` clean / `92.5%` `A2` coverage at `alpha = 0.10`, and nearly halved `A2` selective error (`20.0% → 10.7%`). *(Live `serving_meta.json` was left unchanged until `val_a2` is also collected across `LUN`.)*

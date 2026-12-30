@@ -162,6 +162,94 @@ def build_rss_chart(out_path: Path) -> None:
     plt.close(fig)
 
 
+def build_gemini_chart(gem: dict[str, Any], out_path: Path) -> None:
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.2, 4.4), facecolor=BG)
+
+    # Panel 1: Clean vs A2 vs B6 (INT8 ONNX vs B5 zero-shot Gemini)
+    labels = ["Clean", "A2 Attack", "B6 Defense"]
+    onnx_vals = [
+        gem["conformal_clean_only"]["clean"]["macro_f1"] * 100,
+        gem["conformal_clean_only"]["a2"]["macro_f1"] * 100,
+        gem["b6_neutralize_plus_onnx"]["macro_f1"] * 100,
+    ]
+    b5_vals = [
+        gem["b5_zero_shot_gemini"]["clean"]["macro_f1"] * 100,
+        gem["b5_zero_shot_gemini"]["a2"]["macro_f1"] * 100,
+        0.0,
+    ]
+    x = np.arange(len(labels))
+    w = 0.34
+    bars1 = ax1.bar(x[:2] - w / 2, onnx_vals[:2], w, label="INT8 ONNX", color=COBALT)
+    bar_b6 = ax1.bar(x[2:3], onnx_vals[2:3], w, color=REAL_GREEN, label="ONNX + B6")
+    bars2 = ax1.bar(x[:2] + w / 2, b5_vals[:2], w, label="B5 Gemini", color=SLATE)
+    _style_ax(ax1, "PolitiFact (n=40): A2 Attack & B5/B6", "Macro-F1 (%)")
+    ax1.set_xticks(x, labels)
+    ax1.set_ylim(0, 108)
+    ax1.legend(
+        frameon=False,
+        fontsize=8.6,
+        ncol=3,
+        loc="lower left",
+        bbox_to_anchor=(0.0, 1.01),
+    )
+    for bars in (bars1, bar_b6, bars2):
+        for rect in bars:
+            h = rect.get_height()
+            ax1.text(
+                rect.get_x() + rect.get_width() / 2,
+                h + 1.5,
+                f"{h:.1f}",
+                ha="center",
+                va="bottom",
+                fontsize=8.0,
+                color=INK,
+            )
+
+    # Panel 2: Conformal recalibration on A2 (clean-only vs clean + val_a2)
+    c_old = gem["conformal_clean_only"]["a2"]
+    c_new = gem["conformal_with_val_a2"]["a2_all"]
+    m_labels = ["Coverage", "Empty Set", "Sel. Error"]
+    old_v = [
+        c_old["coverage"] * 100,
+        c_old["empty_rate"] * 100,
+        c_old["selective_error_rate"] * 100,
+    ]
+    new_v = [
+        c_new["coverage"] * 100,
+        c_new["empty_rate"] * 100,
+        c_new["selective_error_rate"] * 100,
+    ]
+    x2 = np.arange(len(m_labels))
+    o_bars = ax2.bar(x2 - w / 2, old_v, w, label="Clean-Only (q=0.0024)", color=FAKE_RED)
+    n_bars = ax2.bar(x2 + w / 2, new_v, w, label="+val_a2 (q=0.9221)", color=COBALT)
+    _style_ax(ax2, "Conformal Recalibration on A2 (α=0.10)", "Rate (%)")
+    ax2.set_xticks(x2, m_labels)
+    ax2.set_ylim(0, 112)
+    ax2.legend(
+        frameon=False,
+        fontsize=8.6,
+        ncol=2,
+        loc="lower left",
+        bbox_to_anchor=(0.0, 1.01),
+    )
+    for bars in (o_bars, n_bars):
+        for rect in bars:
+            h = rect.get_height()
+            ax2.text(
+                rect.get_x() + rect.get_width() / 2,
+                h + 1.5,
+                f"{h:.1f}",
+                ha="center",
+                va="bottom",
+                fontsize=8.0,
+                color=INK,
+            )
+
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=180, facecolor=BG)
+    plt.close(fig)
+
+
 def main() -> None:
     out_dir = Path("docs/benchmarks")
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -175,6 +263,10 @@ def main() -> None:
     build_politifact_chart(eval_report, batch_a, out_dir / "politifact_robustness.png")
     build_data_audit_chart(out_dir / "data_audit_b0_drop.png")
     build_rss_chart(out_dir / "serving_rss_budget.png")
+    gem_path = Path("models/unified_lun_pf/eval_out/gemini_suite_report.json")
+    if gem_path.is_file():
+        gem = json.loads(gem_path.read_text(encoding="utf-8"))
+        build_gemini_chart(gem, out_dir / "gemini_a2_and_b5_b6.png")
     print("generated_charts=", sorted(p.name for p in out_dir.glob("*.png")))
 
 
